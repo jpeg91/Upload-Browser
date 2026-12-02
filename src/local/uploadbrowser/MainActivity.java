@@ -11,12 +11,14 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.util.Patterns;
 import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -46,6 +48,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private FilePicker picker;
     private String currentUrl;
+    private long lastTouch; // Android 5 to 6 cannot tell a tapped link from a redirect, so we track taps
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -126,14 +129,13 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                String scheme = String.valueOf(uri.getScheme()).toLowerCase(java.util.Locale.ROOT);
-                if (scheme.equals("http") || scheme.equals("https")) return false;
-                if (request.hasGesture() && (scheme.equals("mailto") || scheme.equals("tel")
-                        || scheme.equals("sms") || scheme.equals("market"))) {
-                    start(new Intent(Intent.ACTION_VIEW, uri));
-                }
-                return true;
+                return handleLink(request.getUrl(), request.hasGesture()); // Android 7.0 and newer
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) { // Android 5 and 6
+                return handleLink(Uri.parse(url), SystemClock.uptimeMillis() - lastTouch < 1500);
             }
 
             @Override
@@ -180,7 +182,28 @@ public class MainActivity extends Activity {
             }
         });
 
+        if (Build.VERSION.SDK_INT < 24) {
+            web.setOnTouchListener(new View.OnTouchListener() {
+                @Override
+                public boolean onTouch(View v, MotionEvent event) {
+                    lastTouch = SystemClock.uptimeMillis();
+                    return false; // never consume the touch
+                }
+            });
+        }
+
         root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+    }
+
+    /** Returns true if the app handled the link itself, false to let the WebView load it. */
+    private boolean handleLink(Uri uri, boolean tapped) {
+        String scheme = String.valueOf(uri.getScheme()).toLowerCase(java.util.Locale.ROOT);
+        if (scheme.equals("http") || scheme.equals("https")) return false;
+        if (tapped && (scheme.equals("mailto") || scheme.equals("tel")
+                || scheme.equals("sms") || scheme.equals("market"))) {
+            start(new Intent(Intent.ACTION_VIEW, uri));
+        }
+        return true;
     }
 
     private void showMenu(View anchor) {
@@ -251,6 +274,7 @@ public class MainActivity extends Activity {
 
     private boolean hasFileAccess() {
         if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+        if (Build.VERSION.SDK_INT < 23) return true; // granted at install time
         return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
                 == PackageManager.PERMISSION_GRANTED;
     }
@@ -325,6 +349,12 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(out);
         web.saveState(out);
         out.putString("url", currentUrl);
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN) FilePicker.clearCache(); // drop thumbnails when we leave the screen
     }
 
     @Override

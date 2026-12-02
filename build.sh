@@ -14,14 +14,14 @@ mkdir -p build/classes out
 
 "$TOOLS/aapt2" compile --dir res -o build/res.zip
 "$TOOLS/aapt2" link -I "$JAR" --manifest AndroidManifest.xml \
-    --min-sdk-version 24 --target-sdk-version 34 \
+    --min-sdk-version 21 --target-sdk-version 34 \
     --version-code "${VERSION_CODE:-1}" --version-name "1.0.${VERSION_CODE:-1}" \
     -o build/unaligned.apk build/res.zip
 
 javac -Xlint:-options -encoding UTF-8 -source 8 -target 8 -bootclasspath "$JAR" \
     -d build/classes src/local/uploadbrowser/*.java
 find build/classes -name '*.class' -print0 |
-    xargs -0 "$TOOLS/d8" --release --min-api 24 --lib "$JAR" --output build
+    xargs -0 "$TOOLS/d8" --release --min-api 21 --lib "$JAR" --output build
 
 (cd build && zip -q unaligned.apk classes.dex)
 "$TOOLS/zipalign" -f -p 4 build/unaligned.apk build/aligned.apk

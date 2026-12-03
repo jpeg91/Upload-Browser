@@ -116,6 +116,8 @@ class FilePicker {
     }
 
     private final Activity activity;
+    private final int themeStyle; // the dialog's theme: light, dark or pure black
+    private final boolean dark;
     private final boolean multiple;
     private final AcceptFilter filter;
     private ValueCallback<Uri[]> callback;
@@ -150,8 +152,11 @@ class FilePicker {
     private ExecutorService pool;
     private boolean refreshQueued;
 
-    FilePicker(Activity activity, boolean multiple, String[] accept, ValueCallback<Uri[]> callback) {
+    FilePicker(Activity activity, boolean multiple, String[] accept, ValueCallback<Uri[]> callback,
+            int themeStyle, boolean dark) {
         this.activity = activity;
+        this.themeStyle = themeStyle;
+        this.dark = dark;
         this.multiple = multiple;
         this.filter = new AcceptFilter(accept);
         this.callback = callback;
@@ -163,7 +168,7 @@ class FilePicker {
     }
 
     void show() {
-        dialog = new Dialog(activity, android.R.style.Theme_DeviceDefault_Light_NoActionBar) {
+        dialog = new Dialog(activity, themeStyle) {
             @Override
             public boolean dispatchKeyEvent(KeyEvent event) {
                 if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
@@ -289,7 +294,7 @@ class FilePicker {
                         + " " + DateFormat.getTimeFormat(activity).format(new Date(e.modified));
                 row.detail.setText(e.folder ? "Folder"
                         : Formatter.formatShortFileSize(activity, e.size) + "  ·  " + when);
-                view.setBackgroundColor(ticked ? 0x331F6F78 : 0);
+                view.setBackgroundColor(ticked ? 0x3300A9E0 : 0); // accent, see-through
 
                 // Until a thumbnail is ready, show a folder symbol or the file's extension.
                 row.image.setImageDrawable(null);
@@ -598,14 +603,14 @@ class FilePicker {
         view.setPadding(dp(12), dp(4), dp(12), dp(4));
 
         FrameLayout box = new FrameLayout(activity);
-        box.setBackground(new ColorDrawable(0x14000000));
+        box.setBackground(new ColorDrawable(dark ? 0x22FFFFFF : 0x14000000));
         row.image = new ImageView(activity);
         row.image.setScaleType(ImageView.ScaleType.CENTER_CROP);
         box.addView(row.image, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         row.label = new TextView(activity);
         row.label.setGravity(Gravity.CENTER);
-        row.label.setTextColor(0x99000000);
+        row.label.setTextColor(dark ? 0xAAFFFFFF : 0x99000000);
         box.addView(row.label, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         view.addView(box, new LinearLayout.LayoutParams(thumb, thumb));
@@ -619,7 +624,7 @@ class FilePicker {
         texts.addView(row.name);
         row.detail = new TextView(activity);
         row.detail.setTextSize(13);
-        row.detail.setTextColor(0xFF666666);
+        row.detail.setTextColor(dark ? 0xFFAAAAAA : 0xFF666666);
         row.detail.setSingleLine(true);
         texts.addView(row.detail);
         LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0,

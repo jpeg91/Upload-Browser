@@ -8,6 +8,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -79,7 +80,16 @@ public class MainActivity extends Activity {
             + "(document.head||document.documentElement).appendChild(m);}"
             + "m.setAttribute('content','width=" + DESKTOP_WIDTH + "');})();";
 
+    // Themes. "System" follows the phone's light/dark setting; the others are fixed.
+    private static final int THEME_SYSTEM = 0;
+    private static final int THEME_LIGHT = 1;
+    private static final int THEME_DARK = 2;
+    private static final int THEME_BLACK = 3;
+    private static final String[] THEME_NAMES = {"System", "Light", "Dark", "Pure black"};
+    private static final int ACCENT = 0xFF00A9E0; // also set in res/values/themes.xml
+
     private static final String PREFS = "settings";
+    private static final String KEY_THEME = "theme";
     private static final String KEY_MODE = "browser_mode";
     private static final String KEY_CUSTOM_UA = "custom_user_agent";
 
@@ -88,6 +98,8 @@ public class MainActivity extends Activity {
     private TextView chip;
     private SharedPreferences prefs;
     private int mode;
+    private int themeSetting; // what the user chose, including System
+    private int appliedTheme; // what is actually showing: THEME_LIGHT, THEME_DARK or THEME_BLACK
     private ProgressBar progress;
     private WebView web;
     private FilePicker picker;
@@ -96,8 +108,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle saved) {
-        super.onCreate(saved);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        themeSetting = prefs.getInt(KEY_THEME, THEME_SYSTEM);
+        if (themeSetting < 0 || themeSetting >= THEME_NAMES.length) themeSetting = THEME_SYSTEM;
+        appliedTheme = resolveTheme();
+        setTheme(themeStyle(appliedTheme)); // must happen before any view is created
+        super.onCreate(saved);
         mode = prefs.getInt(KEY_MODE, MODE_DEFAULT);
         if (mode < 0 || mode >= MODE_NAMES.length) mode = MODE_DEFAULT;
         buildLayout();
@@ -142,10 +158,10 @@ public class MainActivity extends Activity {
         chip = new TextView(this);
         chip.setTextSize(12);
         chip.setSingleLine(true);
-        chip.setTextColor(0xFF1A3A6B);
+        chip.setTextColor(0xFF000000);
         chip.setPadding(dp(10), dp(5), dp(10), dp(5));
         GradientDrawable chipBackground = new GradientDrawable();
-        chipBackground.setColor(0xFFDCE8FF);
+        chipBackground.setColor(ACCENT);
         chipBackground.setCornerRadius(dp(14));
         chip.setBackground(chipBackground);
         chip.setOnClickListener(new View.OnClickListener() {
@@ -162,8 +178,7 @@ public class MainActivity extends Activity {
         updateChip();
 
         final Button menu = new Button(this, null, android.R.attr.borderlessButtonStyle);
-        menu.setText("⋮");
-        menu.setTextSize(22);
+        menu.setText("///");
         menu.setContentDescription("Menu");
         menu.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -193,6 +208,8 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         s.setAllowFileAccess(false);
+        // Dark pages only where a site offers its own dark mode: never darken pages by force.
+        if (Build.VERSION.SDK_INT >= 29) s.setForceDark(WebSettings.FORCE_DARK_OFF);
         s.setUserAgentString(userAgentFor(mode)); // null means the WebView's own default
         // Some logins and upload widgets live in third-party frames.
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
@@ -254,7 +271,8 @@ public class MainActivity extends Activity {
                     return true;
                 }
                 boolean multiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
-                picker = new FilePicker(MainActivity.this, multiple, params.getAcceptTypes(), callback);
+                picker = new FilePicker(MainActivity.this, multiple, params.getAcceptTypes(), callback,
+                        themeStyle(appliedTheme), appliedTheme != THEME_LIGHT);
                 picker.show();
                 return true;
             }
@@ -291,6 +309,7 @@ public class MainActivity extends Activity {
         m.add(0, 2, 0, "Forward").setEnabled(web.canGoForward());
         m.add(0, 3, 0, "Share link").setEnabled(currentUrl != null);
         m.add(0, 5, 0, "Browser mode...");
+        m.add(0, 6, 0, "Theme...");
         m.add(0, 4, 0, "File access");
         popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             @Override
@@ -310,6 +329,9 @@ public class MainActivity extends Activity {
                     case 5:
                         showModeList();
                         break;
+                    case 6:
+                        showThemeList();
+                        break;
                     default:
                         if (hasFileAccess()) toast("File access already allowed");
                         else askForFileAccess();
@@ -318,6 +340,55 @@ public class MainActivity extends Activity {
             }
         });
         popup.show();
+    }
+
+    private boolean systemDark() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** Turns the chosen setting into the theme that should be showing right now. */
+    private int resolveTheme() {
+        if (themeSetting == THEME_SYSTEM) return systemDark() ? THEME_DARK : THEME_LIGHT;
+        return themeSetting;
+    }
+
+    /** The style for a theme. The styles live in res/values/themes.xml. */
+    private int themeStyle(int which) {
+        String name = which == THEME_BLACK ? "AppBlack" : which == THEME_DARK ? "AppDark" : "AppLight";
+        int id = getResources().getIdentifier(name, "style", getPackageName());
+        if (id != 0) return id;
+        return which == THEME_LIGHT ? android.R.style.Theme_DeviceDefault_Light_NoActionBar
+                : android.R.style.Theme_DeviceDefault_NoActionBar;
+    }
+
+    private void showThemeList() {
+        new AlertDialog.Builder(this)
+                .setTitle("Theme")
+                .setSingleChoiceItems(THEME_NAMES, themeSetting, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        dialog.dismiss();
+                        if (which != themeSetting) setThemeSetting(which);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void setThemeSetting(int which) {
+        themeSetting = which;
+        prefs.edit().putInt(KEY_THEME, which).apply();
+        // The theme is applied when the activity is built, so rebuild it. The page comes back
+        // through saveState/restoreState, the same way it does after Android reclaims memory.
+        if (resolveTheme() != appliedTheme) recreate();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // We handle uiMode ourselves, so the phone switching light/dark does not restart us.
+        if (themeSetting == THEME_SYSTEM && resolveTheme() != appliedTheme) recreate();
     }
 
     /** The user agent string for a mode, or null for the WebView's default. */

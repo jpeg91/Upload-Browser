@@ -11,7 +11,7 @@
     <application
         android:label="Upload Browser"
         android:icon="@drawable/icon"
-        android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"
+        android:theme="@style/AppStart"
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:requestLegacyExternalStorage="true">

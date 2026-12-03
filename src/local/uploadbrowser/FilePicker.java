@@ -764,7 +764,7 @@ class FilePicker {
             } finally {
                 try {
                     retriever.release();
-                } catch (RuntimeException ignored) {
+                } catch (Exception ignored) { // newer SDKs declare an IOException here
                     // nothing to do
                 }
             }

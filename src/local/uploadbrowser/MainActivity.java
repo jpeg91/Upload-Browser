@@ -6,7 +6,9 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -15,6 +17,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.util.Patterns;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -39,11 +42,52 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.Locale;
 import java.util.regex.Matcher;
 
 public class MainActivity extends Activity {
+    // Browser modes. The order matches MODE_NAMES, which is the order of the list on screen.
+    private static final int MODE_DEFAULT = 0;
+    private static final int MODE_DESKTOP_CHROME = 1;
+    private static final int MODE_ANDROID_CHROME = 2;
+    private static final int MODE_DESKTOP_FIREFOX = 3;
+    private static final int MODE_IPHONE_SAFARI = 4;
+    private static final int MODE_CUSTOM = 5;
+    private static final String[] MODE_NAMES = {"Default (WebView)", "Desktop Chrome (Windows)",
+            "Android Chrome", "Desktop Firefox", "iPhone Safari", "Custom..."};
+    private static final String[] CHIP_NAMES = {"", "Desktop Chrome", "Android Chrome",
+            "Desktop Firefox", "iPhone Safari", "Custom UA"};
+
+    // Update these now and then so sites see a current browser version.
+    private static final String UA_DESKTOP_CHROME =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            + "Chrome/158.0.0.0 Safari/537.36";
+    private static final String UA_ANDROID_CHROME =
+            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) "
+            + "Chrome/158.0.0.0 Mobile Safari/537.36";
+    private static final String UA_DESKTOP_FIREFOX =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:161.0) Gecko/20100101 Firefox/161.0";
+    private static final String UA_IPHONE_SAFARI =
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 "
+            + "(KHTML, like Gecko) Version/26.6 Mobile/15E148 Safari/604.1";
+
+    // Desktop modes lay the page out at this width (then it is scaled down to fit the screen).
+    private static final int DESKTOP_WIDTH = 1024;
+    private static final String DESKTOP_VIEWPORT_JS = "(function(){"
+            + "var m=document.querySelector('meta[name=viewport]');"
+            + "if(!m){m=document.createElement('meta');m.name='viewport';"
+            + "(document.head||document.documentElement).appendChild(m);}"
+            + "m.setAttribute('content','width=" + DESKTOP_WIDTH + "');})();";
+
+    private static final String PREFS = "settings";
+    private static final String KEY_MODE = "browser_mode";
+    private static final String KEY_CUSTOM_UA = "custom_user_agent";
+
     private LinearLayout root;
     private EditText address;
+    private TextView chip;
+    private SharedPreferences prefs;
+    private int mode;
     private ProgressBar progress;
     private WebView web;
     private FilePicker picker;
@@ -53,6 +97,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        mode = prefs.getInt(KEY_MODE, MODE_DEFAULT);
+        if (mode < 0 || mode >= MODE_NAMES.length) mode = MODE_DEFAULT;
         buildLayout();
 
         boolean restored = saved != null && web.restoreState(saved) != null;
@@ -91,6 +138,29 @@ public class MainActivity extends Activity {
         });
         bar.addView(address, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
+        // Shows the active browser mode, and only when it is not Default. Tap it to change mode.
+        chip = new TextView(this);
+        chip.setTextSize(12);
+        chip.setSingleLine(true);
+        chip.setTextColor(0xFF1A3A6B);
+        chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+        GradientDrawable chipBackground = new GradientDrawable();
+        chipBackground.setColor(0xFFDCE8FF);
+        chipBackground.setCornerRadius(dp(14));
+        chip.setBackground(chipBackground);
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showModeList();
+            }
+        });
+        LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipParams.gravity = Gravity.CENTER_VERTICAL;
+        chipParams.leftMargin = dp(4);
+        bar.addView(chip, chipParams);
+        updateChip();
+
         final Button menu = new Button(this, null, android.R.attr.borderlessButtonStyle);
         menu.setText("⋮");
         menu.setTextSize(22);
@@ -123,6 +193,7 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         s.setAllowFileAccess(false);
+        s.setUserAgentString(userAgentFor(mode)); // null means the WebView's own default
         // Some logins and upload widgets live in third-party frames.
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
 
@@ -142,6 +213,13 @@ public class MainActivity extends Activity {
             public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
                 currentUrl = url;
                 if (!address.hasFocus()) address.setText(url);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // Desktop modes: many pages say "width=device-width" in their viewport tag, which
+                // would keep the phone layout even with a desktop user agent, so override it.
+                if (desktopLayout()) view.evaluateJavascript(DESKTOP_VIEWPORT_JS, null);
             }
 
             @Override
@@ -212,6 +290,7 @@ public class MainActivity extends Activity {
         m.add(0, 1, 0, "Reload");
         m.add(0, 2, 0, "Forward").setEnabled(web.canGoForward());
         m.add(0, 3, 0, "Share link").setEnabled(currentUrl != null);
+        m.add(0, 5, 0, "Browser mode...");
         m.add(0, 4, 0, "File access");
         popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             @Override
@@ -228,6 +307,9 @@ public class MainActivity extends Activity {
                                 .putExtra(Intent.EXTRA_TEXT, currentUrl);
                         start(Intent.createChooser(send, "Share link"));
                         break;
+                    case 5:
+                        showModeList();
+                        break;
                     default:
                         if (hasFileAccess()) toast("File access already allowed");
                         else askForFileAccess();
@@ -236,6 +318,98 @@ public class MainActivity extends Activity {
             }
         });
         popup.show();
+    }
+
+    /** The user agent string for a mode, or null for the WebView's default. */
+    private String userAgentFor(int which) {
+        switch (which) {
+            case MODE_DESKTOP_CHROME: return UA_DESKTOP_CHROME;
+            case MODE_ANDROID_CHROME: return UA_ANDROID_CHROME;
+            case MODE_DESKTOP_FIREFOX: return UA_DESKTOP_FIREFOX;
+            case MODE_IPHONE_SAFARI: return UA_IPHONE_SAFARI;
+            case MODE_CUSTOM:
+                String custom = prefs.getString(KEY_CUSTOM_UA, "");
+                return custom.isEmpty() ? null : custom;
+            default: return null;
+        }
+    }
+
+    /** True when the page should be laid out at desktop width. */
+    private boolean desktopLayout() {
+        switch (mode) {
+            case MODE_DESKTOP_CHROME:
+            case MODE_DESKTOP_FIREFOX:
+                return true;
+            case MODE_CUSTOM:
+                // A custom string counts as desktop unless it names a phone or tablet.
+                String ua = prefs.getString(KEY_CUSTOM_UA, "").toLowerCase(Locale.ROOT);
+                return !ua.isEmpty() && !(ua.contains("mobile") || ua.contains("android")
+                        || ua.contains("iphone") || ua.contains("ipad"));
+            default:
+                return false;
+        }
+    }
+
+    private void updateChip() {
+        boolean on = mode != MODE_DEFAULT && !(mode == MODE_CUSTOM && userAgentFor(mode) == null);
+        chip.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on) {
+            chip.setText(CHIP_NAMES[mode]);
+            chip.setContentDescription("Browser mode: " + MODE_NAMES[mode] + ". Tap to change.");
+        }
+    }
+
+    private void showModeList() {
+        new AlertDialog.Builder(this)
+                .setTitle("Browser mode")
+                .setSingleChoiceItems(MODE_NAMES, mode, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        dialog.dismiss();
+                        if (which == MODE_CUSTOM) askCustomUserAgent();
+                        else if (which != mode) setMode(which);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void askCustomUserAgent() {
+        final EditText input = new EditText(this);
+        input.setHint("User agent string");
+        input.setText(prefs.getString(KEY_CUSTOM_UA, ""));
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setMaxLines(5);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this)
+                .setTitle("Custom user agent")
+                .setView(box)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Use", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String text = input.getText().toString().replaceAll("[\\r\\n]+", " ").trim();
+                        if (text.isEmpty()) {
+                            toast("Nothing entered");
+                            return;
+                        }
+                        prefs.edit().putString(KEY_CUSTOM_UA, text).apply();
+                        setMode(MODE_CUSTOM);
+                    }
+                })
+                .show();
+    }
+
+    private void setMode(int which) {
+        mode = which;
+        prefs.edit().putInt(KEY_MODE, mode).apply();
+        web.getSettings().setUserAgentString(userAgentFor(mode));
+        updateChip();
+        web.reload(); // the new identity only applies once the page is loaded again
     }
 
     private void go(String input) {

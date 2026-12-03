@@ -33,6 +33,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
@@ -87,6 +88,7 @@ public class MainActivity extends Activity {
     private static final int THEME_BLACK = 3;
     private static final String[] THEME_NAMES = {"System", "Light", "Dark", "Pure black"};
     private static final int ACCENT = 0xFF00A9E0; // also set in res/values/themes.xml
+    private static final int ACCENT_PRIVATE = 0xFFD6280B; // private window, also in themes.xml
 
     private static final String PREFS = "settings";
     private static final String KEY_THEME = "theme";
@@ -98,6 +100,7 @@ public class MainActivity extends Activity {
     private TextView chip;
     private SharedPreferences prefs;
     private int mode;
+    private String customUa = ""; // the saved custom user agent (not saved from a private window)
     private int themeSetting; // what the user chose, including System
     private int appliedTheme; // what is actually showing: THEME_LIGHT, THEME_DARK or THEME_BLACK
     private ProgressBar progress;
@@ -115,6 +118,7 @@ public class MainActivity extends Activity {
         setTheme(themeStyle(appliedTheme)); // must happen before any view is created
         super.onCreate(saved);
         mode = prefs.getInt(KEY_MODE, MODE_DEFAULT);
+        customUa = prefs.getString(KEY_CUSTOM_UA, "");
         if (mode < 0 || mode >= MODE_NAMES.length) mode = MODE_DEFAULT;
         buildLayout();
 
@@ -158,10 +162,10 @@ public class MainActivity extends Activity {
         chip = new TextView(this);
         chip.setTextSize(12);
         chip.setSingleLine(true);
-        chip.setTextColor(0xFF000000);
+        chip.setTextColor(isPrivate() ? 0xFFFFFFFF : 0xFF000000);
         chip.setPadding(dp(10), dp(5), dp(10), dp(5));
         GradientDrawable chipBackground = new GradientDrawable();
-        chipBackground.setColor(ACCENT);
+        chipBackground.setColor(accent());
         chipBackground.setCornerRadius(dp(14));
         chip.setBackground(chipBackground);
         chip.setOnClickListener(new View.OnClickListener() {
@@ -272,7 +276,7 @@ public class MainActivity extends Activity {
                 }
                 boolean multiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
                 picker = new FilePicker(MainActivity.this, multiple, params.getAcceptTypes(), callback,
-                        themeStyle(appliedTheme), appliedTheme != THEME_LIGHT);
+                        themeStyle(appliedTheme), appliedTheme != THEME_LIGHT, accent(), isPrivate());
                 picker.show();
                 return true;
             }
@@ -310,6 +314,12 @@ public class MainActivity extends Activity {
         m.add(0, 3, 0, "Share link").setEnabled(currentUrl != null);
         m.add(0, 5, 0, "Browser mode...");
         m.add(0, 6, 0, "Theme...");
+        if (isPrivate()) {
+            m.add(0, 7, 0, "Close private window");
+        } else {
+            m.add(0, 7, 0, Build.VERSION.SDK_INT >= 28 ? "Private window" : "Private window (Android 9+)")
+                    .setEnabled(Build.VERSION.SDK_INT >= 28);
+        }
         m.add(0, 4, 0, "File access");
         popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             @Override
@@ -332,6 +342,10 @@ public class MainActivity extends Activity {
                     case 6:
                         showThemeList();
                         break;
+                    case 7:
+                        if (isPrivate()) closePrivateWindow();
+                        else openPrivateWindow();
+                        break;
                     default:
                         if (hasFileAccess()) toast("File access already allowed");
                         else askForFileAccess();
@@ -340,6 +354,36 @@ public class MainActivity extends Activity {
             }
         });
         popup.show();
+    }
+
+    /** True in the private window (PrivateActivity), which runs in its own process. */
+    protected boolean isPrivate() {
+        return false;
+    }
+
+    private int accent() {
+        return isPrivate() ? ACCENT_PRIVATE : ACCENT;
+    }
+
+    private void openPrivateWindow() {
+        start(new Intent(this, PrivateActivity.class));
+        overridePendingTransition(0, 0); // no slide: it should look like the app just switched
+    }
+
+    /** Only the private window does anything here. */
+    protected void closePrivateWindow() {
+    }
+
+    /** Forgets everything this window's WebView holds. */
+    protected void clearBrowsingData() {
+        web.stopLoading();
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.removeAllCookies(null);
+        cookies.flush();
+        WebStorage.getInstance().deleteAllData();
+        web.clearCache(true);
+        web.clearHistory();
+        web.clearFormData();
     }
 
     private boolean systemDark() {
@@ -356,6 +400,7 @@ public class MainActivity extends Activity {
     /** The style for a theme. The styles live in res/values/themes.xml. */
     private int themeStyle(int which) {
         String name = which == THEME_BLACK ? "AppBlack" : which == THEME_DARK ? "AppDark" : "AppLight";
+        if (isPrivate()) name += "Private"; // same look, red accent
         int id = getResources().getIdentifier(name, "style", getPackageName());
         if (id != 0) return id;
         return which == THEME_LIGHT ? android.R.style.Theme_DeviceDefault_Light_NoActionBar
@@ -378,7 +423,7 @@ public class MainActivity extends Activity {
 
     private void setThemeSetting(int which) {
         themeSetting = which;
-        prefs.edit().putInt(KEY_THEME, which).apply();
+        if (!isPrivate()) prefs.edit().putInt(KEY_THEME, which).apply();
         // The theme is applied when the activity is built, so rebuild it. The page comes back
         // through saveState/restoreState, the same way it does after Android reclaims memory.
         if (resolveTheme() != appliedTheme) recreate();
@@ -399,8 +444,7 @@ public class MainActivity extends Activity {
             case MODE_DESKTOP_FIREFOX: return UA_DESKTOP_FIREFOX;
             case MODE_IPHONE_SAFARI: return UA_IPHONE_SAFARI;
             case MODE_CUSTOM:
-                String custom = prefs.getString(KEY_CUSTOM_UA, "");
-                return custom.isEmpty() ? null : custom;
+                return customUa.isEmpty() ? null : customUa;
             default: return null;
         }
     }
@@ -413,7 +457,7 @@ public class MainActivity extends Activity {
                 return true;
             case MODE_CUSTOM:
                 // A custom string counts as desktop unless it names a phone or tablet.
-                String ua = prefs.getString(KEY_CUSTOM_UA, "").toLowerCase(Locale.ROOT);
+                String ua = customUa.toLowerCase(Locale.ROOT);
                 return !ua.isEmpty() && !(ua.contains("mobile") || ua.contains("android")
                         || ua.contains("iphone") || ua.contains("ipad"));
             default:
@@ -422,11 +466,16 @@ public class MainActivity extends Activity {
     }
 
     private void updateChip() {
-        boolean on = mode != MODE_DEFAULT && !(mode == MODE_CUSTOM && userAgentFor(mode) == null);
+        boolean modeOn = mode != MODE_DEFAULT && !(mode == MODE_CUSTOM && userAgentFor(mode) == null);
+        boolean on = modeOn || isPrivate();
         chip.setVisibility(on ? View.VISIBLE : View.GONE);
         if (on) {
-            chip.setText(CHIP_NAMES[mode]);
-            chip.setContentDescription("Browser mode: " + MODE_NAMES[mode] + ". Tap to change.");
+            String text = modeOn ? CHIP_NAMES[mode] : "";
+            if (isPrivate()) text = modeOn ? "Private · " + text : "Private";
+            chip.setText(text);
+            chip.setContentDescription((isPrivate() ? "Private window. " : "")
+                    + (modeOn ? "Browser mode: " + MODE_NAMES[mode] + ". " : "")
+                    + "Tap to change browser mode.");
         }
     }
 
@@ -448,7 +497,7 @@ public class MainActivity extends Activity {
     private void askCustomUserAgent() {
         final EditText input = new EditText(this);
         input.setHint("User agent string");
-        input.setText(prefs.getString(KEY_CUSTOM_UA, ""));
+        input.setText(customUa);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         input.setMaxLines(5);
@@ -468,7 +517,8 @@ public class MainActivity extends Activity {
                             toast("Nothing entered");
                             return;
                         }
-                        prefs.edit().putString(KEY_CUSTOM_UA, text).apply();
+                        customUa = text;
+                        if (!isPrivate()) prefs.edit().putString(KEY_CUSTOM_UA, text).apply();
                         setMode(MODE_CUSTOM);
                     }
                 })
@@ -477,7 +527,7 @@ public class MainActivity extends Activity {
 
     private void setMode(int which) {
         mode = which;
-        prefs.edit().putInt(KEY_MODE, mode).apply();
+        if (!isPrivate()) prefs.edit().putInt(KEY_MODE, mode).apply();
         web.getSettings().setUserAgentString(userAgentFor(mode));
         updateChip();
         web.reload(); // the new identity only applies once the page is loaded again
@@ -586,6 +636,7 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (web.canGoBack()) web.goBack();
+        else if (isPrivate()) closePrivateWindow(); // leaving a private window ends it
         else moveTaskToBack(true); // keep the page alive rather than closing it
     }
 

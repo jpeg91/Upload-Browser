@@ -118,6 +118,8 @@ class FilePicker {
     private final Activity activity;
     private final int themeStyle; // the dialog's theme: light, dark or pure black
     private final boolean dark;
+    private final int accent; // the tick colour for selected files
+    private final boolean incognito; // private window: remember nothing
     private final boolean multiple;
     private final AcceptFilter filter;
     private ValueCallback<Uri[]> callback;
@@ -153,10 +155,12 @@ class FilePicker {
     private boolean refreshQueued;
 
     FilePicker(Activity activity, boolean multiple, String[] accept, ValueCallback<Uri[]> callback,
-            int themeStyle, boolean dark) {
+            int themeStyle, boolean dark, int accent, boolean incognito) {
         this.activity = activity;
         this.themeStyle = themeStyle;
         this.dark = dark;
+        this.accent = accent;
+        this.incognito = incognito;
         this.multiple = multiple;
         this.filter = new AcceptFilter(accept);
         this.callback = callback;
@@ -294,7 +298,7 @@ class FilePicker {
                         + " " + DateFormat.getTimeFormat(activity).format(new Date(e.modified));
                 row.detail.setText(e.folder ? "Folder"
                         : Formatter.formatShortFileSize(activity, e.size) + "  ·  " + when);
-                view.setBackgroundColor(ticked ? 0x3300A9E0 : 0); // accent, see-through
+                view.setBackgroundColor(ticked ? (accent & 0x00FFFFFF) | 0x33000000 : 0); // accent, see-through
 
                 // Until a thumbnail is ready, show a folder symbol or the file's extension.
                 row.image.setImageDrawable(null);
@@ -401,7 +405,7 @@ class FilePicker {
         if (files.isEmpty()) return;
         Uri[] uris = new Uri[files.size()];
         for (int i = 0; i < uris.length; i++) uris[i] = Uri.fromFile(files.get(i));
-        prefs.edit().putString("folder", folder.getPath()).apply();
+        if (!incognito) prefs.edit().putString("folder", folder.getPath()).apply();
         answer(uris);
         dialog.dismiss();
     }
@@ -531,7 +535,7 @@ class FilePicker {
             @Override
             public boolean onMenuItemClick(MenuItem item) {
                 sort = item.getItemId();
-                prefs.edit().putInt("sort", sort).apply();
+                if (!incognito) prefs.edit().putInt("sort", sort).apply();
                 open(folder);
                 return true;
             }
@@ -554,10 +558,10 @@ class FilePicker {
             public boolean onMenuItemClick(MenuItem item) {
                 if (item.getItemId() == MENU_HIDDEN) {
                     showHidden = !showHidden;
-                    prefs.edit().putBoolean("showHidden", showHidden).apply();
+                    if (!incognito) prefs.edit().putBoolean("showHidden", showHidden).apply();
                 } else if (item.getItemId() == MENU_ALL_TYPES) {
                     showAll = !showAll;
-                    prefs.edit().putBoolean("showAll", showAll).apply();
+                    if (!incognito) prefs.edit().putBoolean("showAll", showAll).apply();
                 } else {
                     return true; // the information line
                 }

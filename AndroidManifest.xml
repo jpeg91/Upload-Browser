@@ -41,5 +41,13 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- The private window: same task, but its own process and its own WebView data. -->
+        <activity
+            android:name=".PrivateActivity"
+            android:exported="false"
+            android:process=":private"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection" />
     </application>
 </manifest>

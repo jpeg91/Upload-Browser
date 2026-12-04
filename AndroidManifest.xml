@@ -26,6 +26,17 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- Links and shares from other apps arrive here and are passed on to whichever window
+             is open: the private window if there is one, otherwise the normal window. -->
+        <activity
+            android:name=".LinkActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true">
             <!-- Lets you pick this app to open a link -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -47,6 +58,7 @@
             android:name=".PrivateActivity"
             android:exported="false"
             android:process=":private"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection" />
     </application>
